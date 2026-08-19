@@ -1,0 +1,192 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  PARTIALLY_COMPLETED
+  CANCELLED
+}
+
+enum JobTriggerType {
+  SCHEDULED
+  MANUAL
+  WEBHOOK
+  SYSTEM_RETRY
+}
+
+enum BatchStatus {
+  PENDING
+  PROCESSING
+  SUCCESS
+  FAILED
+  RETRYING
+}
+
+enum AuditAction {
+  AUTH_SUCCESS
+  AUTH_FAILURE
+  SAP_EXTRACT_START
+  SAP_EXTRACT_SUCCESS
+  SAP_EXTRACT_FAILURE
+  TRANSFORMATION_SUCCESS
+  TRANSFORMATION_FAILURE
+  VALIDATION_FAILURE
+  ANALYTICS_INGEST_START
+  ANALYTICS_INGEST_SUCCESS
+  ANALYTICS_INGEST_FAILURE
+  JOB_TRIGGERED
+  JOB_COMPLETED
+  JOB_FAILED
+  IDEMPOTENT_REPLAY
+  DEAD_LETTER_ROUTED
+}
+
+model IntegrationJob {
+  id              String         @id @default(uuid())
+  code            String         @unique // e.g. "SAP_GL_DAILY_SYNC"
+  name            String
+  description     String?
+  sourceSystem    String         @default("SAP_S4HANA")
+  targetSystem    String         @default("FINANCIAL_ANALYTICS")
+  cronSchedule    String?        // e.g. "0 2 * * *"
+  isActive        Boolean        @default(true)
+  configJson      Json?          // Dynamic filter, company code, fiscal year parameters
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  executions      JobExecution[]
+
+  @@map("integration_jobs")
+}
+
+model JobExecution {
+  id               String          @id @default(uuid())
+  jobId            String
+  correlationId    String          @unique
+  triggerType      JobTriggerType  @default(MANUAL)
+  status           JobStatus       @default(PENDING)
+  startedAt        DateTime        @default(now())
+  finishedAt       DateTime?
+  durationMs       Int?
+  
+  // Metrics
+  extractedCount   Int             @default(0)
+  validatedCount   Int             @default(0)
+  transformedCount Int             @default(0)
+  ingestedCount    Int             @default(0)
+  failedCount      Int             @default(0)
+  
+  errorMessage     String?
+  errorDetails     Json?
+  
+  job              IntegrationJob  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  batches          IngestionBatch[]
+
+  @@index([jobId, status])
+  @@index([startedAt])
+  @@map("job_executions")
+}
+
+model IngestionBatch {
+  id              String        @id @default(uuid())
+  executionId     String
+  batchIndex      Int
+  status          BatchStatus   @default(PENDING)
+  itemCount       Int           @default(0)
+  payloadHash     String        // SHA-256 for integrity verification
+  responseStatus  Int?
+  errorMessage    String?
+  retryCount      Int           @default(0)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  execution       JobExecution  @relation(fields: [executionId], references: [id], onDelete: Cascade)
+
+  @@unique([executionId, batchIndex])
+  @@map("ingestion_batches")
+}
+
+model IdempotencyRecord {
+  id             String    @id @default(uuid())
+  key            String    @unique // Composite key or SHA-256 hash of business key
+  scope          String    // e.g. "SAP_JOURNAL_ENTRY"
+  payloadHash    String
+  status         String    @default("PROCESSED") // IN_PROGRESS, PROCESSED, FAILED
+  resultSummary  Json?
+  createdAt      DateTime  @default(now())
+  expiresAt      DateTime
+
+  @@index([scope, createdAt])
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}
+
+model AuditLog {
+  id            String       @id @default(uuid())
+  correlationId String
+  action        AuditAction
+  entityType    String       // e.g. "JOURNAL_ENTRY", "JOB_EXECUTION", "AUTH_TOKEN"
+  entityId      String?
+  actor         String       @default("SYSTEM") // User or system client
+  details       Json?
+  ipAddress     String?
+  status        String       @default("SUCCESS")
+  timestamp     DateTime     @default(now())
+
+  @@index([correlationId])
+  @@index([action, timestamp])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
+
+enum DLQStatus {
+  FAILED
+  DLQ
+  INSPECTED
+  REPROCESSING
+  SUCCESS
+  REPROCESS_FAILED
+}
+
+model DeadLetterQueue {
+  id                 String     @id @default(uuid())
+  correlationId      String
+  sourceSystem       String     @default("SAP_S4HANA")
+  targetSystem       String     @default("FINANCIAL_ANALYTICS")
+  businessKey        String?    // e.g. SAP Document Number
+  errorId            String?    // e.g. "ERR-RECON-001"
+  errorClass         String?    // "TRANSIENT", "PERMANENT", "DATA_QUALITY", "SYSTEM"
+  status             DLQStatus  @default(DLQ)
+  originalPayload    Json
+  errorMessage       String
+  errorStack         String?
+  lastFailureReason  String?
+  retryCount         Int        @default(0)
+  reprocessAttempts  Int        @default(0)
+  isResolved         Boolean    @default(false)
+  inspectedBy        String?
+  inspectedAt        DateTime?
+  reprocessedBy      String?
+  lastReprocessedAt  DateTime?
+  resolvedAt         DateTime?
+  resolutionNotes    String?
+  retentionExpiresAt DateTime?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  @@index([correlationId])
+  @@index([status, createdAt])
+  @@index([isResolved, createdAt])
+  @@index([errorClass, errorId])
+  @@map("dead_letter_queue")
+}
+

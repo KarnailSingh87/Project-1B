@@ -1,0 +1,197 @@
+openapi: 3.1.0
+info:
+  title: 'Project 1B: SAP Financial Analytics Integration Gateway API'
+  version: 1.0.0
+  description: >-
+    Enterprise API Gateway connecting SAP S/4HANA ERP with a Financial Analytics Platform.
+    Provides automated extraction, pagination, transformation, idempotency, batch ingestion, and audit logging.
+  contact:
+    name: Enterprise Integration Architecture Team
+    email: integration-core@enterprise.corp
+
+servers:
+  - url: http://localhost:3000
+    description: Local Development Gateway
+  - url: https://gateway.internal.corp
+    description: Production Integration Gateway
+
+paths:
+  /api/v1/health:
+    get:
+      summary: Detailed Health Check
+      description: Returns overall system health including database status, adapters, and memory metrics.
+      tags:
+        - System
+      responses:
+        '200':
+          description: System health report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthReport'
+
+  /api/v1/health/liveness:
+    get:
+      summary: Liveness Probe
+      description: Returns 200 OK if the process is responsive.
+      tags:
+        - System
+      responses:
+        '200':
+          description: Process is alive
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ALIVE
+
+  /api/v1/health/readiness:
+    get:
+      summary: Readiness Probe
+      description: Returns 200 OK if critical backend dependencies (PostgreSQL) are operational.
+      tags:
+        - System
+      responses:
+        '200':
+          description: System is ready to accept traffic
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: READY
+                  database:
+                    type: string
+                    example: healthy
+        '503':
+          description: System is not ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: OAuth 2.0 Client Credentials Bearer Token
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: Gateway API Key for S2S calls
+
+  schemas:
+    HealthReport:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [UP, DEGRADED, DOWN]
+          example: UP
+        timestamp:
+          type: string
+          format: date-time
+        uptimeSeconds:
+          type: integer
+          example: 120
+        version:
+          type: string
+          example: 1.0.0
+        environment:
+          type: string
+          example: development
+        components:
+          type: object
+          properties:
+            database:
+              type: object
+              properties:
+                status:
+                  type: string
+                  example: healthy
+                latencyMs:
+                  type: number
+                  example: 4.2
+                error:
+                  type: string
+                  nullable: true
+            sapAdapter:
+              type: object
+              properties:
+                mode:
+                  type: string
+                  example: mock
+                status:
+                  type: string
+                  example: available
+            analyticsAdapter:
+              type: object
+              properties:
+                mode:
+                  type: string
+                  example: mock
+                status:
+                  type: string
+                  example: available
+        system:
+          type: object
+          properties:
+            memoryUsageMB:
+              type: object
+              properties:
+                rss:
+                  type: number
+                heapTotal:
+                  type: number
+                heapUsed:
+                  type: number
+            nodeVersion:
+              type: string
+              example: v22.21.0
+
+    ProblemDetails:
+      type: object
+      required:
+        - type
+        - title
+        - status
+        - detail
+        - code
+        - timestamp
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://api.gateway.corp/errors/validation-error
+        title:
+          type: string
+          example: Validation Error
+        status:
+          type: integer
+          example: 400
+        detail:
+          type: string
+          example: The payload or parameters provided failed validation.
+        code:
+          type: string
+          example: VALIDATION_ERROR
+        instance:
+          type: string
+          example: /api/v1/health
+        correlationId:
+          type: string
+          example: 87b2b80a-9d93-4a6c-9476-dcf02fa5bc4e
+        timestamp:
+          type: string
+          format: date-time
+        errors:
+          type: object
+          additionalProperties: true

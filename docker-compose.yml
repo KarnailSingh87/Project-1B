@@ -1,0 +1,51 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sap_gateway_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgrespassword
+      POSTGRES_DB: sap_analytics_gateway
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d sap_analytics_gateway"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - gateway_network
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sap_analytics_gateway
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOST: 0.0.0.0
+      LOG_LEVEL: info
+      DATABASE_URL: postgresql://postgres:postgrespassword@postgres:5432/sap_analytics_gateway?schema=public
+      CORS_ORIGIN: "*"
+      SAP_USE_MOCK: "true"
+      ANALYTICS_USE_MOCK: "true"
+    networks:
+      - gateway_network
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  gateway_network:
+    driver: bridge
